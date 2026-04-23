@@ -341,3 +341,59 @@ class GmailConnector:
 
         except Exception as e:
             raise Exception(f"Failed to search threads: {e}")
+
+    # P2 Action Methods
+    def archive_thread(self, thread_id: str) -> Dict[str, Any]:
+        """Archive a thread by removing INBOX label"""
+        try:
+            result = self.modify_thread_labels(
+                thread_id=thread_id,
+                remove_label_ids=['INBOX']
+            )
+            return {'success': True, 'result': result}
+        except Exception as e:
+            return {'success': False, 'error': str(e)}
+
+    def apply_label(self, thread_id: str, label: str) -> Dict[str, Any]:
+        """Apply a label to a thread"""
+        try:
+            result = self.modify_thread_labels(
+                thread_id=thread_id,
+                add_label_ids=[label]
+            )
+            return {'success': True, 'result': result}
+        except Exception as e:
+            return {'success': False, 'error': str(e)}
+
+    def remove_label(self, thread_id: str, label: str) -> Dict[str, Any]:
+        """Remove a label from a thread"""
+        try:
+            result = self.modify_thread_labels(
+                thread_id=thread_id,
+                remove_label_ids=[label]
+            )
+            return {'success': True, 'result': result}
+        except Exception as e:
+            return {'success': False, 'error': str(e)}
+
+    def mark_thread_read(self, thread_id: str) -> Dict[str, Any]:
+        """Mark a thread as read by removing UNREAD label"""
+        try:
+            result = self.modify_thread_labels(
+                thread_id=thread_id,
+                remove_label_ids=['UNREAD']
+            )
+            return {'success': True, 'result': result}
+        except Exception as e:
+            return {'success': False, 'error': str(e)}
+
+    def mark_thread_unread(self, thread_id: str) -> Dict[str, Any]:
+        """Mark a thread as unread by adding UNREAD label"""
+        try:
+            result = self.modify_thread_labels(
+                thread_id=thread_id,
+                add_label_ids=['UNREAD']
+            )
+            return {'success': True, 'result': result}
+        except Exception as e:
+            return {'success': False, 'error': str(e)}

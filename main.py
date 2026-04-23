@@ -9,7 +9,8 @@ from database import GmailDatabase
 from commands import (
     AuthCommand, HealthCommand, FetchCommand, FetchStatusCommand,
     TriageCommand, ReviewCommand, ApproveCommand, ApproveBatchCommand,
-    ExecuteCommand, RollbackCommand, OverrideProtectedCommand, FeedbackCommand
+    ExecuteCommand, RollbackCommand, OverrideProtectedCommand, FeedbackCommand,
+    AutomationCommand, AutomationRulesCommand, AutomationScheduleCommand, AutomationStatusCommand
 )
 
 class EmailClarityApp:
@@ -42,6 +43,14 @@ class EmailClarityApp:
                 return self._handle_override_protected(args)
             elif args.command == 'feedback':
                 return self._handle_feedback(args)
+            elif args.command == 'automation':
+                return self._handle_automation(args)
+            elif args.command == 'automation-rules':
+                return self._handle_automation_rules(args)
+            elif args.command == 'schedule':
+                return self._handle_automation_schedule(args)
+            elif args.command == 'automation-status':
+                return self._handle_automation_status(args)
             else:
                 print("Unknown command. Use --help for available commands.")
                 return 1
@@ -133,6 +142,30 @@ class EmailClarityApp:
         print(result.response_text)
         return result.exit_code
 
+    def _handle_automation(self, args: argparse.Namespace) -> int:
+        command = AutomationCommand(self.db)
+        result = command.execute(args)
+        print(result.response_text)
+        return result.exit_code
+
+    def _handle_automation_rules(self, args: argparse.Namespace) -> int:
+        command = AutomationRulesCommand(self.db)
+        result = command.execute(args)
+        print(result.response_text)
+        return result.exit_code
+
+    def _handle_automation_schedule(self, args: argparse.Namespace) -> int:
+        command = AutomationScheduleCommand(self.db)
+        result = command.execute(args)
+        print(result.response_text)
+        return result.exit_code
+
+    def _handle_automation_status(self, args: argparse.Namespace) -> int:
+        command = AutomationStatusCommand(self.db)
+        result = command.execute(args)
+        print(result.response_text)
+        return result.exit_code
+
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="email-clarity",
@@ -200,6 +233,45 @@ def create_parser() -> argparse.ArgumentParser:
     feedback_parser.add_argument("--thread-id", required=True, help="Thread ID for feedback")
     feedback_parser.add_argument("--decision", required=True, choices=["classification_wrong", "recommendation_wrong", "confidence_too_high", "should_have_been_protected", "should_not_have_been_protected"], help="Type of correction")
     feedback_parser.add_argument("--note", help="Additional notes about the correction")
+
+    # P3: Automation Commands
+    automation_parser = subparsers.add_parser("automation", help="Execute policy-driven inbox automation")
+    automation_parser.add_argument("--dry-run", action="store_true", help="Preview automation without executing")
+    automation_parser.add_argument("--force", action="store_true", help="Run with default rules (not recommended for production)")
+
+    automation_rules_parser = subparsers.add_parser("automation-rules", help="Manage automation rules")
+    automation_rules_subparsers = automation_rules_parser.add_subparsers(dest="action", help="Rules management actions")
+    
+    automation_rules_list_parser = automation_rules_subparsers.add_parser("list", help="List all automation rules")
+    
+    automation_rules_create_parser = automation_rules_subparsers.add_parser("create", help="Create default automation rules")
+    
+    automation_rules_enable_parser = automation_rules_subparsers.add_parser("enable", help="Enable automation rule")
+    automation_rules_enable_parser.add_argument("--rule-name", required=True, help="Rule name to enable")
+    
+    automation_rules_disable_parser = automation_rules_subparsers.add_parser("disable", help="Disable automation rule")
+    automation_rules_disable_parser.add_argument("--rule-name", required=True, help="Rule name to disable")
+    
+    automation_rules_delete_parser = automation_rules_subparsers.add_parser("delete", help="Delete/disable automation rule")
+    automation_rules_delete_parser.add_argument("--rule-name", required=True, help="Rule name to delete")
+
+    schedule_parser = subparsers.add_parser("schedule", help="Manage automation scheduling")
+    schedule_subparsers = schedule_parser.add_subparsers(dest="action", help="Schedule management actions")
+    
+    schedule_list_parser = schedule_subparsers.add_parser("list", help="List automation schedules")
+    
+    schedule_create_parser = schedule_subparsers.add_parser("create", help="Create automation schedule")
+    schedule_create_parser.add_argument("schedule_name", help="Schedule name")
+    schedule_create_parser.add_argument("schedule_type", choices=["daily", "hourly", "manual"], help="Schedule type")
+    schedule_create_parser.add_argument("time", nargs="?", help="Time for daily schedule (HH:MM)")
+    
+    schedule_enable_parser = schedule_subparsers.add_parser("enable", help="Enable automation schedule")
+    schedule_enable_parser.add_argument("--schedule-name", required=True, help="Schedule name to enable")
+    
+    schedule_disable_parser = schedule_subparsers.add_parser("disable", help="Disable automation schedule")
+    schedule_disable_parser.add_argument("--schedule-name", required=True, help="Schedule name to disable")
+
+    automation_status_parser = subparsers.add_parser("automation-status", help="Show automation status and recent activity")
 
     return parser
 

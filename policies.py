@@ -1,10 +1,3 @@
-"""
-Gmail Protected Classes and Policies
-
-Deterministic protection policies that cannot be overridden by model output.
-Protected classes are the single source of truth for protection rules.
-"""
-
 from typing import List, Dict, Any, Set, Tuple
 from database import GmailDatabase
 import json
@@ -31,12 +24,10 @@ class GmailPolicies:
     
     def _seed_default_protected_classes(self) -> None:
         """Seed default protected classes for first run"""
-        # Check if we already have protected classes
         existing = self.db.get_protected_classes()
         if existing:
             return
         
-        # Default VIP senders (examples - should be customized)
         vip_senders = [
             "founder@company.com",
             "ceo@company.com", 
@@ -45,7 +36,6 @@ class GmailPolicies:
             "hr@company.com"
         ]
         
-        # Default protected domains
         protected_domains = [
             "bank.com",
             "paypal.com",
@@ -55,7 +45,6 @@ class GmailPolicies:
             "legal.com"
         ]
         
-        # Default protected labels
         protected_labels = [
             "FAMILY",
             "FINANCE",
@@ -64,7 +53,6 @@ class GmailPolicies:
             "LEGAL"
         ]
         
-        # Default sensitive keywords
         sensitive_keywords = [
             "bank",
             "contract",
@@ -77,7 +65,6 @@ class GmailPolicies:
             "urgent"
         ]
         
-        # Seed the database
         for sender in vip_senders:
             self.db.add_protected_class(
                 ProtectedClassType.SENDER,
@@ -156,7 +143,6 @@ class GmailPolicies:
         """
         caution_signals = []
         
-        # Check finance keywords in subject
         finance_keywords = ['invoice', 'payment', 'bank', 'receipt', 'transaction']
         subject = thread_data.get('subject', '').lower()
         
@@ -165,7 +151,6 @@ class GmailPolicies:
                 caution_signals.append(f"Finance keyword '{keyword}' in subject")
                 break
         
-        # Check legal keywords in subject
         legal_keywords = ['contract', 'agreement', 'legal', 'attorney', 'lawsuit']
         
         for keyword in legal_keywords:
@@ -173,10 +158,8 @@ class GmailPolicies:
                 caution_signals.append(f"Legal keyword '{keyword}' in subject")
                 break
         
-        # Check for business-like attachments
         attachment_metadata = thread_data.get('attachment_metadata_summary', {})
         if attachment_metadata:
-            # Handle case where attachment_metadata_summary is stored as JSON string
             if isinstance(attachment_metadata, str):
                 try:
                     attachment_metadata = json.loads(attachment_metadata)
@@ -190,19 +173,14 @@ class GmailPolicies:
                     caution_signals.append(f"Business attachment '{filename}'")
                     break
         
-        # Check for unknown senders with business patterns
         sender = thread_data.get('latest_sender', '').lower()
         if 'noreply@' not in sender and 'no-reply@' not in sender:
-            # Check if it's a first-time or unknown sender
-            # This would require historical data - for now, just flag non-noreply
             if any(business in sender for business in ['support', 'service', 'team']):
                 caution_signals.append(f"Unknown business sender '{sender}'")
         
-        # Check for low confidence classifications
         if confidence < 0.6:
             caution_signals.append(f"Low confidence classification ({confidence:.2f})")
         
-        # If we have caution signals, mark as protected-adjacent
         if caution_signals:
             return True, "; ".join(caution_signals)
         
@@ -223,19 +201,15 @@ class GmailPolicies:
         base_actions = ['keep', 'archive']
         
         if protection_status == 'none':
-            # No protection - all actions allowed with sufficient confidence
             return base_actions + ['trash', 'apply_label', 'remove_label', 'mark_read']
         
         elif protection_status == 'protected_adjacent':
-            # Protected-adjacent - limited actions
             return base_actions + ['apply_label', 'remove_label', 'mark_read']
         
         elif protection_status == 'protected':
             if protection_level == ProtectionLevel.STRICT:
-                # Strict protection - only keep allowed
                 return ['keep']
             elif protection_level == ProtectionLevel.MODERATE:
-                # Moderate protection - keep and archive allowed
                 return base_actions
         
         return ['keep']  # Default to safest
@@ -248,15 +222,12 @@ class GmailPolicies:
         
         Returns True if trash recommendation is allowed, False otherwise.
         """
-        # Never recommend trash for protected threads
         if protection_status == 'protected':
             return False
         
-        # Never recommend trash for protected-adjacent threads
         if protection_status == 'protected_adjacent':
             return False
         
-        # Only recommend trash with high confidence
         if confidence < 0.8:
             return False
         

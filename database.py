@@ -1,10 +1,3 @@
-"""
-Gmail Database Schema and Migration Management
-
-Implements migration-safe SQLite database design for Gmail data persistence.
-Includes schema_version table and all required data models for P1-P3 phases.
-"""
-
 import sqlite3
 import json
 import time
@@ -15,16 +8,14 @@ from contextlib import contextmanager
 
 
 class GmailDatabase:
-    """Migration-safe SQLite database for Gmail persistence"""
     
     def __init__(self, db_path: Optional[str] = None):
         if db_path is None:
-            # Use project directory instead of ~/.email_clarity
             project_dir = Path(__file__).parent
             db_path = project_dir / "gmail.db"
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.current_schema_version = 1
+        self.current_schema_version = 2
     
     @contextmanager
     def get_connection(self):
@@ -43,7 +34,6 @@ class GmailDatabase:
     def initialize_database(self) -> None:
         """Initialize database with schema migration support"""
         with self.get_connection() as conn:
-            # Create schema_version table first
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS schema_version (
                     version INTEGER PRIMARY KEY,
@@ -52,15 +42,12 @@ class GmailDatabase:
                 )
             """)
             
-            # Check current version
             current_version = self._get_current_schema_version(conn)
             
             if current_version == 0:
-                # Fresh installation - create all tables
                 self._create_schema_v1(conn)
                 self._set_schema_version(conn, 1, "Initial Gmail schema")
             elif current_version < self.current_schema_version:
-                # Handle migrations (future proof)
                 self._migrate_schema(conn, current_version, self.current_schema_version)
     
     def _get_current_schema_version(self, conn: sqlite3.Connection) -> int:
@@ -79,7 +66,6 @@ class GmailDatabase:
     def _create_schema_v1(self, conn: sqlite3.Connection) -> None:
         """Create initial schema version 1"""
         
-        # Core threads table - Gmail state and identity
         conn.execute("""
             CREATE TABLE threads (
                 thread_id TEXT PRIMARY KEY,
@@ -101,7 +87,6 @@ class GmailDatabase:
             )
         """)
         
-        # Triage output - classification and recommendations
         conn.execute("""
             CREATE TABLE triage_results (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -121,7 +106,6 @@ class GmailDatabase:
             )
         """)
         
-        # Review queue - manual review and approvals
         conn.execute("""
             CREATE TABLE review_queue (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,7 +120,6 @@ class GmailDatabase:
             )
         """)
         
-        # Action execution queue - P2 functionality
         conn.execute("""
             CREATE TABLE action_queue (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -157,7 +140,6 @@ class GmailDatabase:
             )
         """)
         
-        # Action history - audit trail
         conn.execute("""
             CREATE TABLE action_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,7 +158,6 @@ class GmailDatabase:
             )
         """)
         
-        # Protected classes configuration
         conn.execute("""
             CREATE TABLE protected_classes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,7 +172,6 @@ class GmailDatabase:
             )
         """)
         
-        # False positive feedback
         conn.execute("""
             CREATE TABLE feedback (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -211,7 +191,6 @@ class GmailDatabase:
             )
         """)
         
-        # Fetch state management
         conn.execute("""
             CREATE TABLE fetch_state (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -229,7 +208,6 @@ class GmailDatabase:
             )
         """)
         
-        # OAuth tokens
         conn.execute("""
             CREATE TABLE oauth_tokens (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -244,7 +222,118 @@ class GmailDatabase:
             )
         """)
         
-        # Create indexes for performance
+        conn.execute("""
+            CREATE TABLE automation_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_name TEXT UNIQUE NOT NULL,
+                rule_version INTEGER DEFAULT 1,
+                enabled BOOLEAN DEFAULT 1,
+                rule_type TEXT NOT NULL,  -- category, sender, domain, keyword, confidence
+                rule_filter TEXT NOT NULL,  -- JSON filter criteria
+                action_type TEXT NOT NULL,  -- archive, trash, apply_label, remove_label, mark_read
+                action_parameters TEXT,  -- JSON parameters
+                confidence_threshold REAL DEFAULT 0.8,
+                risk_level TEXT DEFAULT 'low',  -- low, medium, high
+                description TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_used TIMESTAMP,
+                usage_count INTEGER DEFAULT 0,
+                success_count INTEGER DEFAULT 0
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE automation_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                rule_id INTEGER NOT NULL,
+                rule_name TEXT NOT NULL,
+                rule_version INTEGER,
+                action_type TEXT NOT NULL,
+                action_parameters TEXT,  -- JSON
+                execution_status TEXT NOT NULL,  -- success, skipped, error, collision
+                execution_result TEXT,  -- JSON result or error message
+                confidence REAL,
+                risk_score REAL,
+                material_change_detected BOOLEAN DEFAULT 0,
+                protected_override BOOLEAN DEFAULT 0,
+                exception_reason TEXT,
+                execution_time_ms INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (thread_id) REFERENCES threads (thread_id),
+                FOREIGN KEY (rule_id) REFERENCES automation_rules (id)
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE daily_digests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                digest_date TEXT UNIQUE NOT NULL,  -- YYYY-MM-DD
+                execution_id TEXT NOT NULL,
+                execution_start TIMESTAMP,
+                execution_end TIMESTAMP,
+                total_threads_processed INTEGER DEFAULT 0,
+                actions_automated INTEGER DEFAULT 0,
+                threads_skipped INTEGER DEFAULT 0,
+                exceptions_raised INTEGER DEFAULT 0,
+                rules_applied INTEGER DEFAULT 0,
+                execution_summary TEXT,  -- JSON summary
+                digest_html_path TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE automation_exceptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                exception_type TEXT NOT NULL,  -- low_confidence, rule_collision, protected_class, new_sender, error
+                exception_details TEXT,  -- JSON details
+                severity TEXT DEFAULT 'medium',  -- low, medium, high, critical
+                resolution_status TEXT DEFAULT 'pending',  -- pending, reviewed, resolved
+                resolution_note TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (thread_id) REFERENCES threads (thread_id)
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE automation_schedule (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schedule_name TEXT UNIQUE NOT NULL,
+                enabled BOOLEAN DEFAULT 1,
+                schedule_type TEXT NOT NULL,  -- daily, hourly, manual
+                schedule_config TEXT,  -- JSON config (time, days, etc.)
+                last_execution TIMESTAMP,
+                next_execution TIMESTAMP,
+                execution_count INTEGER DEFAULT 0,
+                last_success BOOLEAN,
+                last_error TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE rule_version_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_id INTEGER NOT NULL,
+                rule_name TEXT NOT NULL,
+                version_from INTEGER,
+                version_to INTEGER NOT NULL,
+                change_type TEXT NOT NULL,  -- created, updated, disabled, enabled, deleted
+                change_summary TEXT,
+                old_config TEXT,  -- JSON
+                new_config TEXT,  -- JSON
+                changed_by TEXT,  -- system, user
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (rule_id) REFERENCES automation_rules (id)
+            )
+        """)
+        
         indexes = [
             "CREATE INDEX idx_threads_latest_timestamp ON threads (latest_message_timestamp)",
             "CREATE INDEX idx_threads_unread ON threads (unread_flag)",
@@ -255,6 +344,17 @@ class GmailDatabase:
             "CREATE INDEX idx_action_operation_id ON action_queue (operation_id)",
             "CREATE INDEX idx_history_thread_id ON action_history (thread_id)",
             "CREATE INDEX idx_feedback_thread_id ON feedback (thread_id)",
+            "CREATE INDEX idx_automation_rules_enabled ON automation_rules (enabled)",
+            "CREATE INDEX idx_automation_rules_type ON automation_rules (rule_type)",
+            "CREATE INDEX idx_automation_log_execution_id ON automation_log (execution_id)",
+            "CREATE INDEX idx_automation_log_thread_id ON automation_log (thread_id)",
+            "CREATE INDEX idx_automation_log_status ON automation_log (execution_status)",
+            "CREATE INDEX idx_automation_log_created_at ON automation_log (created_at)",
+            "CREATE INDEX idx_daily_digests_date ON daily_digests (digest_date)",
+            "CREATE INDEX idx_automation_exceptions_type ON automation_exceptions (exception_type)",
+            "CREATE INDEX idx_automation_exceptions_status ON automation_exceptions (resolution_status)",
+            "CREATE INDEX idx_automation_schedule_enabled ON automation_schedule (enabled)",
+            "CREATE INDEX idx_rule_version_history_rule_id ON rule_version_history (rule_id)",
             "CREATE INDEX idx_protected_enabled ON protected_classes (enabled)",
             "CREATE INDEX idx_fetch_scope ON fetch_state (fetch_scope_id)"
         ]
@@ -263,12 +363,148 @@ class GmailDatabase:
             conn.execute(index_sql)
     
     def _migrate_schema(self, conn: sqlite3.Connection, from_version: int, to_version: int) -> None:
-        """Handle schema migrations (placeholder for future versions)"""
-        # Future migrations will be added here
-        # For now, we only have version 1
+        """Handle schema migrations"""
+        if from_version < 2 and to_version >= 2:
+            self._migrate_to_v2(conn)
+        
+        conn.execute(f"PRAGMA user_version = {to_version}")
+    
+    def _migrate_to_v2(self, conn: sqlite3.Connection) -> None:
+        """Migrate to schema version 2 (add P3 automation tables)"""
+        print("📊 Migrating database to P3 schema...")
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS automation_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_name TEXT UNIQUE NOT NULL,
+                rule_version INTEGER DEFAULT 1,
+                enabled BOOLEAN DEFAULT 1,
+                rule_type TEXT NOT NULL,  -- category, sender, domain, keyword, confidence
+                rule_filter TEXT NOT NULL,  -- JSON filter criteria
+                action_type TEXT NOT NULL,  -- archive, trash, apply_label, remove_label, mark_read
+                action_parameters TEXT,  -- JSON parameters
+                confidence_threshold REAL DEFAULT 0.8,
+                risk_level TEXT DEFAULT 'low',  -- low, medium, high
+                description TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_used TIMESTAMP,
+                usage_count INTEGER DEFAULT 0,
+                success_count INTEGER DEFAULT 0
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS automation_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                rule_id INTEGER NOT NULL,
+                rule_name TEXT NOT NULL,
+                rule_version INTEGER,
+                action_type TEXT NOT NULL,
+                action_parameters TEXT,  -- JSON
+                execution_status TEXT NOT NULL,  -- success, skipped, error, collision
+                execution_result TEXT,  -- JSON result or error message
+                confidence REAL,
+                risk_score REAL,
+                material_change_detected BOOLEAN DEFAULT 0,
+                protected_override BOOLEAN DEFAULT 0,
+                exception_reason TEXT,
+                execution_time_ms INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (thread_id) REFERENCES threads (thread_id),
+                FOREIGN KEY (rule_id) REFERENCES automation_rules (id)
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS daily_digests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                digest_date TEXT UNIQUE NOT NULL,  -- YYYY-MM-DD
+                execution_id TEXT NOT NULL,
+                execution_start TIMESTAMP,
+                execution_end TIMESTAMP,
+                total_threads_processed INTEGER DEFAULT 0,
+                actions_automated INTEGER DEFAULT 0,
+                threads_skipped INTEGER DEFAULT 0,
+                exceptions_raised INTEGER DEFAULT 0,
+                rules_applied INTEGER DEFAULT 0,
+                execution_summary TEXT,  -- JSON summary
+                digest_html_path TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS automation_exceptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                exception_type TEXT NOT NULL,  -- low_confidence, rule_collision, protected_class, new_sender, error
+                exception_details TEXT,  -- JSON details
+                severity TEXT DEFAULT 'medium',  -- low, medium, high, critical
+                resolution_status TEXT DEFAULT 'pending',  -- pending, reviewed, resolved
+                resolution_note TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (thread_id) REFERENCES threads (thread_id)
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS automation_schedule (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schedule_name TEXT UNIQUE NOT NULL,
+                enabled BOOLEAN DEFAULT 1,
+                schedule_type TEXT NOT NULL,  -- daily, hourly, manual
+                schedule_config TEXT,  -- JSON config (time, days, etc.)
+                last_execution TIMESTAMP,
+                next_execution TIMESTAMP,
+                execution_count INTEGER DEFAULT 0,
+                last_success BOOLEAN,
+                last_error TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS rule_version_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_id INTEGER NOT NULL,
+                rule_name TEXT NOT NULL,
+                version_from INTEGER,
+                version_to INTEGER NOT NULL,
+                change_type TEXT NOT NULL,  -- created, updated, disabled, enabled, deleted
+                change_summary TEXT,
+                old_config TEXT,  -- JSON
+                new_config TEXT,  -- JSON
+                changed_by TEXT,  -- system, user
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (rule_id) REFERENCES automation_rules (id)
+            )
+        """)
+        
+        p3_indexes = [
+            "CREATE INDEX IF NOT EXISTS idx_automation_rules_enabled ON automation_rules (enabled)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_rules_type ON automation_rules (rule_type)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_log_execution_id ON automation_log (execution_id)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_log_thread_id ON automation_log (thread_id)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_log_status ON automation_log (execution_status)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_log_created_at ON automation_log (created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_daily_digests_date ON daily_digests (digest_date)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_exceptions_type ON automation_exceptions (exception_type)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_exceptions_status ON automation_exceptions (resolution_status)",
+            "CREATE INDEX IF NOT EXISTS idx_automation_schedule_enabled ON automation_schedule (enabled)",
+            "CREATE INDEX IF NOT EXISTS idx_rule_version_history_rule_id ON rule_version_history (rule_id)"
+        ]
+        
+        for index_sql in p3_indexes:
+            conn.execute(index_sql)
+        
+        print("✅ P3 schema migration completed")
         pass
     
-    # Thread operations
     def upsert_thread(self, thread_data: Dict[str, Any]) -> None:
         """Insert or update a thread"""
         with self.get_connection() as conn:
@@ -323,7 +559,6 @@ class GmailDatabase:
                 """, (limit,))
             return [dict(row) for row in cursor.fetchall()]
     
-    # Triage operations
     def save_triage_result(self, triage_data: Dict[str, Any]) -> None:
         """Save triage result for a thread"""
         with self.get_connection() as conn:
@@ -360,7 +595,6 @@ class GmailDatabase:
             """)
             return [dict(row) for row in cursor.fetchall()]
     
-    # Protected classes management
     def add_protected_class(self, class_type: str, class_value: str, 
                            protection_level: str = 'strict', 
                            description: str = '') -> None:
@@ -411,7 +645,6 @@ class GmailDatabase:
         
         return False, '', ''
     
-    # OAuth token management
     def save_oauth_token(self, account_email: str, token_data: Dict[str, Any], 
                         storage_method: str = 'encrypted_file') -> None:
         """Save OAuth token for an account"""
@@ -441,7 +674,6 @@ class GmailDatabase:
                 return dict(row)
             return None
     
-    # Fetch state management
     def update_fetch_state(self, fetch_scope_id: str, **kwargs) -> None:
         """Update fetch state"""
         with self.get_connection() as conn:
@@ -459,3 +691,506 @@ class GmailDatabase:
                 (fetch_scope_id, {', '.join(kwargs.keys())}, updated_at)
                 VALUES (?, {', '.join(['?'] * len(kwargs))}, CURRENT_TIMESTAMP)
             """, [fetch_scope_id] + list(kwargs.values()))
+    
+    def add_action_to_queue(self, operation_id: str, thread_id: str, action_type: str, 
+                           action_parameters: Dict[str, Any], preview_data: Dict[str, Any]) -> None:
+        """Add an action to the execution queue"""
+        with self.get_connection() as conn:
+            conn.execute("""
+                INSERT OR REPLACE INTO action_queue 
+                (operation_id, thread_id, action_type, action_parameters, preview_data, status)
+                VALUES (?, ?, ?, ?, ?, 'pending')
+            """, (
+                operation_id,
+                thread_id,
+                action_type,
+                json.dumps(action_parameters),
+                json.dumps(preview_data)
+            ))
+    
+    def get_pending_actions(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Get pending actions from the queue"""
+        with self.get_connection() as conn:
+            if limit:
+                cursor = conn.execute("""
+                    SELECT * FROM action_queue 
+                    WHERE status = 'pending' 
+                    ORDER BY created_at ASC 
+                    LIMIT ?
+                """, (limit,))
+            else:
+                cursor = conn.execute("""
+                    SELECT * FROM action_queue 
+                    WHERE status = 'pending' 
+                    ORDER BY created_at ASC
+                """)
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def get_action_by_operation_id(self, operation_id: str) -> Optional[Dict[str, Any]]:
+        """Get an action by its operation ID"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                SELECT * FROM action_queue WHERE operation_id = ?
+            """, (operation_id,))
+            row = cursor.fetchone()
+            if row:
+                return dict(row)
+            return None
+    
+    def update_action_status(self, operation_id: str, status: str, 
+                            execution_result: Optional[Dict[str, Any]] = None,
+                            error_message: Optional[str] = None) -> None:
+        """Update the status of an action"""
+        with self.get_connection() as conn:
+            updates = ["status = ?"]
+            values = [status]
+            
+            if execution_result:
+                updates.append("execution_result = ?")
+                values.append(json.dumps(execution_result))
+                updates.append("completed_at = CURRENT_TIMESTAMP")
+            
+            if error_message:
+                updates.append("error_message = ?")
+                values.append(error_message)
+            
+            if status == 'executing':
+                updates.append("executed_at = CURRENT_TIMESTAMP")
+            
+            values.append(operation_id)
+            
+            conn.execute(f"""
+                UPDATE action_queue 
+                SET {', '.join(updates)}
+                WHERE operation_id = ?
+            """, values)
+    
+    def record_action_history(self, action_data: Dict[str, Any]) -> None:
+        """Record an action in the history table"""
+        with self.get_connection() as conn:
+            conn.execute("""
+                INSERT INTO action_history 
+                (operation_id, thread_id, action_type, action_parameters, status,
+                 execution_result, policy_version, classifier_version, 
+                 material_change_detected, rollback_available)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                action_data['operation_id'],
+                action_data['thread_id'],
+                action_data['action_type'],
+                json.dumps(action_data.get('action_parameters', {})),
+                action_data['status'],
+                json.dumps(action_data.get('execution_result', {})),
+                action_data.get('policy_version', 1),
+                action_data.get('classifier_version', '1.0'),
+                action_data.get('material_change_detected', False),
+                action_data.get('rollback_available', False)
+            ))
+    
+    def get_action_history(self, thread_id: Optional[str] = None, 
+                          limit: int = 50) -> List[Dict[str, Any]]:
+        """Get action history, optionally filtered by thread"""
+        with self.get_connection() as conn:
+            if thread_id:
+                cursor = conn.execute("""
+                    SELECT * FROM action_history 
+                    WHERE thread_id = ?
+                    ORDER BY created_at DESC 
+                    LIMIT ?
+                """, (thread_id, limit))
+            else:
+                cursor = conn.execute("""
+                    SELECT * FROM action_history 
+                    ORDER BY created_at DESC 
+                    LIMIT ?
+                """, (limit,))
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def get_rollbackable_actions(self, thread_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Get actions that can be rolled back"""
+        with self.get_connection() as conn:
+            if thread_id:
+                cursor = conn.execute("""
+                    SELECT * FROM action_history 
+                    WHERE thread_id = ? AND rollback_available = 1 AND status = 'completed'
+                    ORDER BY created_at DESC
+                """, (thread_id,))
+            else:
+                cursor = conn.execute("""
+                    SELECT * FROM action_history 
+                    WHERE rollback_available = 1 AND status = 'completed'
+                    ORDER BY created_at DESC
+                """)
+            return [dict(row) for row in cursor.fetchall()]
+    
+    def record_feedback(self, feedback_data: Dict[str, Any]) -> None:
+        """Record false-positive feedback"""
+        with self.get_connection() as conn:
+            conn.execute("""
+                INSERT INTO feedback 
+                (thread_id, latest_message_id, original_classification, original_recommendation,
+                 original_confidence, protected_status, policy_version, classifier_version,
+                 user_decision, correction_type, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                feedback_data['thread_id'],
+                feedback_data.get('latest_message_id'),
+                feedback_data.get('original_classification'),
+                feedback_data.get('original_recommendation'),
+                feedback_data.get('original_confidence'),
+                feedback_data.get('protected_status'),
+                feedback_data.get('policy_version', 1),
+                feedback_data.get('classifier_version', '1.0'),
+                feedback_data['user_decision'],
+                feedback_data.get('correction_type'),
+                feedback_data.get('note')
+            ))
+    
+    def get_feedback_stats(self) -> Dict[str, Any]:
+        """Get feedback statistics"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                SELECT 
+                    COUNT(*) as total_feedback,
+                    user_decision,
+                    COUNT(*) as count
+                FROM feedback 
+                GROUP BY user_decision
+            """)
+            
+            decision_breakdown = {}
+            for row in cursor.fetchall():
+                decision_breakdown[row[0]] = row[1]
+            
+            return {
+                'total_feedback': sum(int(count) for count in decision_breakdown.values()),
+                'decision_breakdown': decision_breakdown
+            }
+    
+    def create_automation_rule(self, rule_name: str, rule_type: str, rule_filter: Dict[str, Any], 
+                              action_type: str, action_parameters: Dict[str, Any] = None,
+                              confidence_threshold: float = 0.8, risk_level: str = 'low',
+                              description: str = '') -> int:
+        """Create a new automation rule"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO automation_rules 
+                (rule_name, rule_type, rule_filter, action_type, action_parameters, 
+                 confidence_threshold, risk_level, description)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (rule_name, rule_type, json.dumps(rule_filter), action_type,
+                  json.dumps(action_parameters) if action_parameters else None,
+                  confidence_threshold, risk_level, description))
+            
+            rule_id = cursor.lastrowid
+            
+            self._record_rule_version_change(rule_id, rule_name, 0, 1, 'created',
+                                           'Rule created', None, json.dumps({
+                                               'rule_type': rule_type,
+                                               'rule_filter': rule_filter,
+                                               'action_type': action_type,
+                                               'action_parameters': action_parameters,
+                                               'confidence_threshold': confidence_threshold,
+                                               'risk_level': risk_level
+                                           }), 'system')
+            
+            return rule_id
+    
+    def get_automation_rules(self, enabled_only: bool = True) -> List[Dict[str, Any]]:
+        """Get automation rules"""
+        with self.get_connection() as conn:
+            query = "SELECT * FROM automation_rules"
+            if enabled_only:
+                query += " WHERE enabled = 1"
+            query += " ORDER BY created_at DESC"
+            
+            cursor = conn.execute(query)
+            rules = []
+            for row in cursor.fetchall():
+                rule = dict(row)
+                # Parse JSON fields
+                if rule['rule_filter']:
+                    rule['rule_filter'] = json.loads(rule['rule_filter'])
+                if rule['action_parameters']:
+                    rule['action_parameters'] = json.loads(rule['action_parameters'])
+                rules.append(rule)
+            
+            return rules
+    
+    def update_automation_rule(self, rule_id: int, updates: Dict[str, Any]) -> None:
+        """Update an automation rule"""
+        current_rule = self.get_automation_rule_by_id(rule_id)
+        if not current_rule:
+            raise ValueError(f"Rule {rule_id} not found")
+        
+        # Build update query
+        set_clauses = []
+        params = []
+        
+        for key, value in updates.items():
+            if key in ['rule_filter', 'action_parameters']:
+                set_clauses.append(f"{key} = ?")
+                params.append(json.dumps(value))
+            else:
+                set_clauses.append(f"{key} = ?")
+                params.append(value)
+        
+        params.append(rule_id)
+        
+        with self.get_connection() as conn:
+            conn.execute(f"""
+                UPDATE automation_rules 
+                SET {', '.join(set_clauses)}, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, params)
+            
+            # Get updated rule
+            updated_rule = self.get_automation_rule_by_id(rule_id)
+            
+            # Record version change
+            self._record_rule_version_change(rule_id, current_rule['rule_name'],
+                                           current_rule['rule_version'],
+                                           updated_rule['rule_version'],
+                                           'updated', 'Rule updated',
+                                           json.dumps(current_rule),
+                                           json.dumps(updated_rule), 'system')
+    
+    def disable_automation_rule(self, rule_id: int) -> None:
+        """Disable an automation rule"""
+        self.update_automation_rule(rule_id, {'enabled': False})
+        
+        # Record version change
+        rule = self.get_automation_rule_by_id(rule_id)
+        self._record_rule_version_change(rule_id, rule['rule_name'],
+                                       rule['rule_version'], rule['rule_version'],
+                                       'disabled', 'Rule disabled',
+                                       json.dumps(rule), json.dumps(rule), 'system')
+    
+    def get_automation_rule_by_id(self, rule_id: int) -> Dict[str, Any]:
+        """Get automation rule by ID"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("SELECT * FROM automation_rules WHERE id = ?", (rule_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            
+            rule = dict(row)
+            # Parse JSON fields
+            if rule['rule_filter']:
+                rule['rule_filter'] = json.loads(rule['rule_filter'])
+            if rule['action_parameters']:
+                rule['action_parameters'] = json.loads(rule['action_parameters'])
+            return rule
+    
+    def _record_rule_version_change(self, rule_id: int, rule_name: str, version_from: int,
+                                   version_to: int, change_type: str, change_summary: str,
+                                   old_config: str, new_config: str, changed_by: str) -> None:
+        """Record rule version change in history"""
+        with self.get_connection() as conn:
+            conn.execute("""
+                INSERT INTO rule_version_history 
+                (rule_id, rule_name, version_from, version_to, change_type, 
+                 change_summary, old_config, new_config, changed_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (rule_id, rule_name, version_from, version_to, change_type,
+                  change_summary, old_config, new_config, changed_by))
+    
+    def record_automation_execution(self, execution_data: Dict[str, Any]) -> None:
+        """Record automation execution in log"""
+        with self.get_connection() as conn:
+            conn.execute("""
+                INSERT INTO automation_log 
+                (execution_id, thread_id, rule_id, rule_name, rule_version,
+                 action_type, action_parameters, execution_status, execution_result,
+                 confidence, risk_score, material_change_detected, protected_override,
+                 exception_reason, execution_time_ms)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (execution_data['execution_id'], execution_data['thread_id'],
+                  execution_data['rule_id'], execution_data['rule_name'],
+                  execution_data.get('rule_version'), execution_data['action_type'],
+                  json.dumps(execution_data.get('action_parameters', {})),
+                  execution_data['execution_status'],
+                  json.dumps(execution_data.get('execution_result', {})),
+                  execution_data.get('confidence'), execution_data.get('risk_score'),
+                  execution_data.get('material_change_detected', False),
+                  execution_data.get('protected_override', False),
+                  execution_data.get('exception_reason'),
+                  execution_data.get('execution_time_ms', 0)))
+    
+    def get_automation_log(self, execution_id: str = None, limit: int = 100) -> List[Dict[str, Any]]:
+        """Get automation execution log"""
+        with self.get_connection() as conn:
+            if execution_id:
+                cursor = conn.execute("""
+                    SELECT * FROM automation_log 
+                    WHERE execution_id = ?
+                    ORDER BY created_at DESC
+                """, (execution_id,))
+            else:
+                cursor = conn.execute("""
+                    SELECT * FROM automation_log 
+                    ORDER BY created_at DESC 
+                    LIMIT ?
+                """, (limit,))
+            
+            logs = []
+            for row in cursor.fetchall():
+                log = dict(row)
+                # Parse JSON fields
+                if log['action_parameters']:
+                    log['action_parameters'] = json.loads(log['action_parameters'])
+                if log['execution_result']:
+                    log['execution_result'] = json.loads(log['execution_result'])
+                logs.append(log)
+            
+            return logs
+    
+    def create_daily_digest(self, digest_data: Dict[str, Any]) -> int:
+        """Create daily digest record"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO daily_digests 
+                (digest_date, execution_id, execution_start, execution_end,
+                 total_threads_processed, actions_automated, threads_skipped,
+                 exceptions_raised, rules_applied, execution_summary, digest_html_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (digest_data['digest_date'], digest_data['execution_id'],
+                  digest_data['execution_start'], digest_data['execution_end'],
+                  digest_data['total_threads_processed'], digest_data['actions_automated'],
+                  digest_data['threads_skipped'], digest_data['exceptions_raised'],
+                  digest_data['rules_applied'], json.dumps(digest_data['execution_summary']),
+                  digest_data['digest_html_path']))
+            
+            return cursor.lastrowid
+    
+    def get_daily_digest(self, digest_date: str) -> Dict[str, Any]:
+        """Get daily digest by date"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                SELECT * FROM daily_digests 
+                WHERE digest_date = ?
+            """, (digest_date,))
+            
+            row = cursor.fetchone()
+            if not row:
+                return None
+            
+            digest = dict(row)
+            # Parse JSON fields
+            if digest['execution_summary']:
+                digest['execution_summary'] = json.loads(digest['execution_summary'])
+            return digest
+    
+    def get_latest_daily_digest(self) -> Dict[str, Any]:
+        """Get latest daily digest"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                SELECT * FROM daily_digests 
+                ORDER BY digest_date DESC 
+                LIMIT 1
+            """)
+            
+            row = cursor.fetchone()
+            if not row:
+                return None
+            
+            digest = dict(row)
+            # Parse JSON fields
+            if digest['execution_summary']:
+                digest['execution_summary'] = json.loads(digest['execution_summary'])
+            return digest
+    
+    def record_automation_exception(self, exception_data: Dict[str, Any]) -> int:
+        """Record automation exception"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO automation_exceptions 
+                (execution_id, thread_id, exception_type, exception_details,
+                 severity, resolution_status, resolution_note)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (exception_data['execution_id'], exception_data['thread_id'],
+                  exception_data['exception_type'], json.dumps(exception_data['exception_details']),
+                  exception_data.get('severity', 'medium'), 
+                  exception_data.get('resolution_status', 'pending'),
+                  exception_data.get('resolution_note')))
+            
+            return cursor.lastrowid
+    
+    def get_automation_exceptions(self, execution_id: str = None, 
+                                  resolution_status: str = None, limit: int = 100) -> List[Dict[str, Any]]:
+        """Get automation exceptions"""
+        with self.get_connection() as conn:
+            query = "SELECT * FROM automation_exceptions WHERE 1=1"
+            params = []
+            
+            if execution_id:
+                query += " AND execution_id = ?"
+                params.append(execution_id)
+            
+            if resolution_status:
+                query += " AND resolution_status = ?"
+                params.append(resolution_status)
+            
+            query += " ORDER BY created_at DESC LIMIT ?"
+            params.append(limit)
+            
+            cursor = conn.execute(query, params)
+            exceptions = []
+            for row in cursor.fetchall():
+                exception = dict(row)
+                # Parse JSON fields
+                if exception['exception_details']:
+                    exception['exception_details'] = json.loads(exception['exception_details'])
+                exceptions.append(exception)
+            
+            return exceptions
+    
+    def create_automation_schedule(self, schedule_name: str, schedule_type: str,
+                                  schedule_config: Dict[str, Any]) -> int:
+        """Create automation schedule"""
+        with self.get_connection() as conn:
+            cursor = conn.execute("""
+                INSERT INTO automation_schedule 
+                (schedule_name, schedule_type, schedule_config)
+                VALUES (?, ?, ?)
+            """, (schedule_name, schedule_type, json.dumps(schedule_config)))
+            
+            return cursor.lastrowid
+    
+    def get_automation_schedules(self, enabled_only: bool = True) -> List[Dict[str, Any]]:
+        """Get automation schedules"""
+        with self.get_connection() as conn:
+            query = "SELECT * FROM automation_schedule"
+            if enabled_only:
+                query += " WHERE enabled = 1"
+            query += " ORDER BY created_at DESC"
+            
+            cursor = conn.execute(query)
+            schedules = []
+            for row in cursor.fetchall():
+                schedule = dict(row)
+                # Parse JSON fields
+                if schedule['schedule_config']:
+                    schedule['schedule_config'] = json.loads(schedule['schedule_config'])
+                schedules.append(schedule)
+            
+            return schedules
+    
+    def update_schedule_execution(self, schedule_id: int, execution_success: bool,
+                                execution_time: datetime = None, error_message: str = None) -> None:
+        """Update schedule execution status"""
+        with self.get_connection() as conn:
+            if execution_success:
+                conn.execute("""
+                    UPDATE automation_schedule 
+                    SET last_execution = ?, execution_count = execution_count + 1,
+                        last_success = 1, last_error = NULL, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (execution_time or datetime.now(), schedule_id))
+            else:
+                conn.execute("""
+                    UPDATE automation_schedule 
+                    SET last_execution = ?, execution_count = execution_count + 1,
+                        last_success = 0, last_error = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                """, (execution_time or datetime.now(), error_message, schedule_id))

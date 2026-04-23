@@ -1,0 +1,108 @@
+# Email Clarity Test Commands - P1, P2, P3
+# Essential commands to configure and test all implementations
+
+# ===========================================
+# P1: Gmail Triage System Commands
+# ===========================================
+
+# Authentication and Setup
+python main.py auth --modify
+python main.py health
+
+# Data Fetching
+python main.py fetch main --max-threads 50 --days 7
+python main.py fetch status
+
+# Thread Classification and Triage
+python main.py triage --max-threads 25
+python main.py triage --thread-id <thread_id>
+
+# Review and Manual Processing
+python main.py review --limit 20
+python main.py review --manual
+
+# ===========================================
+# P2: Action Queue System Commands
+# ===========================================
+
+# Single Thread Actions
+python main.py approve --thread-id THREAD_ID --action archive
+python main.py approve --thread-id THREAD_ID --action trash --override --reason "Manual override"
+
+# Batch Actions
+python main.py approve-batch --category newsletter --confidence 0.8 --limit 25
+python main.py approve-batch --category notification --limit 10
+
+# Execute and Rollback
+python main.py execute --dry-run
+python main.py execute
+python main.py rollback --operation-id OPERATION_ID
+python main.py rollback --all
+
+# Protected Class Overrides
+python main.py override-protected --thread-id THREAD_ID --action archive --reason "Business decision" --confirm
+
+# Feedback Collection
+python main.py feedback --thread-id THREAD_ID --decision classification_wrong --note "This was important"
+python main.py feedback --thread-id THREAD_ID --decision recommendation_wrong --note "Should keep"
+
+# ===========================================
+# P3: Automation System Commands
+# ===========================================
+
+# Automation Status and Monitoring
+python main.py automation-status
+
+# Rule Management
+python main.py automation-rules list
+python main.py automation-rules create
+python main.py automation-rules enable --rule-name "Newsletter Archive"
+python main.py automation-rules disable --rule-name "Newsletter Archive"
+
+# Automation Execution
+python main.py automation --dry-run --force
+python main.py automation --dry-run
+python main.py automation --force
+
+# Scheduling Management
+python main.py schedule list
+python main.py schedule create daily-cleanup daily 09:00
+python main.py schedule create hourly-cleanup hourly
+python main.py schedule enable --schedule-name daily-cleanup
+python main.py schedule disable --schedule-name daily-cleanup
+
+# ===========================================
+# Testing Commands (All Phases)
+# ===========================================
+
+# Run comprehensive tests
+python -m pytest tests.py::TestGmailDatabase::test_thread_upsert -v
+python -m pytest tests.py::TestGmailPolicies::test_protection_check -v
+python -m pytest tests.py::TestThreadClassifier::test_newsletter_classification -v
+python -m pytest tests.py::TestP2ActionQueue::test_action_queue_operations -v
+python -m pytest tests.py::TestP2Commands::test_approve_command_normal_thread -v
+python -m pytest tests.py::TestP3Automation::test_automation_engine_initialization -v
+python -m pytest tests.py::TestP3Commands::test_automation_status_command -v
+
+# Full phase-specific test suites
+python -m pytest tests.py::TestGmailDatabase tests.py::TestGmailPolicies tests.py::TestThreadNormalizer tests.py::TestThreadClassifier -v
+python -m pytest tests.py::TestP2ActionQueue tests.py::TestP2Commands tests.py::TestP2MaterialChangeDetection -v
+python -m pytest tests.py::TestP3Automation tests.py::TestP3Commands tests.py::TestP3Integration -v
+
+# ===========================================
+# Quick Setup and Validation
+# ===========================================
+
+# Complete system health check
+python main.py health
+python main.py automation-status
+
+# Test data flow (P1 → P2 → P3)
+python main.py fetch main --max-threads 10
+python main.py triage --max-threads 10
+python main.py approve-batch --category newsletter --limit 5
+python main.py execute --dry-run
+python main.py automation --dry-run --force
+
+# Verify all components working
+python -m pytest tests.py -k "test_thread_upsert or test_protection_check or test_newsletter_classification or test_action_queue_operations or test_automation_engine_initialization" -v
