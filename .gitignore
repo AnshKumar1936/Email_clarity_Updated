@@ -3,6 +3,9 @@ gmail_credentials.json
 token_*.json
 *.token
 
+# Encryption keys - NEVER COMMIT THESE
+.encryption_key
+
 # Database files - Contains personal email data
 *.db
 *.db-journal

@@ -109,7 +109,7 @@ class GmailConnector:
 
         self.service = build('gmail', 'v1', credentials=credentials)
 
-    def _execute_with_backoff(self, operation_func, **kwargs) -> Any:
+    def _execute_with_backoff(self, operation_func, is_write=False, **kwargs) -> Any:
         max_retries = 5
         base_delay = 1.0
         max_delay = 60.0
@@ -121,7 +121,6 @@ class GmailConnector:
                     time.sleep(wait_time)
 
             try:
-                is_write = kwargs.get('is_write', False)
                 self.rate_limiter.record_request(is_write)
 
                 result = operation_func(**kwargs)
@@ -258,20 +257,19 @@ class GmailConnector:
                            add_label_ids: Optional[List[str]] = None,
                            remove_label_ids: Optional[List[str]] = None) -> Dict[str, Any]:
         try:
-            kwargs = {
-                'userId': 'me',
-                'id': thread_id,
-                'is_write': True
-            }
-
+            # Build body for label changes only
+            body = {}
             if add_label_ids:
-                kwargs['addLabelIds'] = add_label_ids
-
+                body['addLabelIds'] = add_label_ids
             if remove_label_ids:
-                kwargs['removeLabelIds'] = remove_label_ids
+                body['removeLabelIds'] = remove_label_ids
 
             result = self._execute_with_backoff(
-                lambda: self.service.users().threads().modify(**kwargs).execute(),
+                lambda: self.service.users().threads().modify(
+                    userId='me',
+                    id=thread_id,
+                    body=body
+                ).execute(),
                 is_write=True
             )
 
@@ -281,7 +279,30 @@ class GmailConnector:
             raise Exception(f"Failed to modify thread labels: {e}")
 
     def trash_thread(self, thread_id: str) -> Dict[str, Any]:
+        """Trash a thread (P2 closeout: no-trash test for important emails)"""
         try:
+            # P2 Closeout Requirement: Do not test trash against important mail
+            # Check if thread is important before allowing trash
+            thread = self.db.get_thread(thread_id)
+            if not thread:
+                return {'success': False, 'error': 'Thread not found'}
+            
+            # Check if thread is marked as important
+            labels = thread.get('label_ids', [])
+            if isinstance(labels, str):
+                labels = json.loads(labels)
+            
+            # Important indicators (can be extended based on requirements)
+            important_indicators = ['IMPORTANT', 'STARRED', 'UNREAD']
+            is_important = any(
+                label in labels for label in important_indicators or
+                (label == 'IMPORTANT' or any(indicator in thread.get('subject', '').lower() for indicator in important_indicators))
+            )
+            
+            if is_important:
+                return {'success': False, 'error': 'Cannot trash important email. Use override-protected command if needed.'}
+            
+            # Allow trashing for non-important emails
             result = self._execute_with_backoff(
                 lambda: self.service.users().threads().trash(
                     userId='me',
@@ -289,7 +310,7 @@ class GmailConnector:
                 ).execute(),
                 is_write=True
             )
-
+            
             return dict(result)
 
         except Exception as e:

@@ -44,9 +44,18 @@ class GmailOAuth:
         self.credentials_path = credentials_path or self._get_default_credentials_path()
         self.client_config = self._get_client_config()
 
+    def _get_app_dir(self) -> Path:
+        """Get the application directory for Email Clarity."""
+        app_dir = Path.home() / '.email_clarity'
+        app_dir.mkdir(parents=True, exist_ok=True)
+        return app_dir
+
     def _get_default_credentials_path(self) -> Path:
-        project_dir = Path(__file__).parent
-        return project_dir / "gmail_credentials.json"
+        return self._get_app_dir() / 'gmail_credentials.json'
+
+    def _get_token_storage_path(self, account_email: str) -> Path:
+        safe = account_email.replace('@', '_at_')
+        return self._get_app_dir() / f'token_{safe}.json'
 
     def _get_client_config(self) -> Dict[str, Any]:
         config_path = Path(self.credentials_path)
@@ -55,7 +64,7 @@ class GmailOAuth:
             raise GmailAuthError(
                 f"Gmail credentials file not found at {config_path}. "
                 f"Please download client configuration from Google Cloud Console and place it at this location. "
-                f"Project directory: {Path(__file__).parent}"
+                f"Application directory: {config_path.parent}"
             )
 
         try:
@@ -63,10 +72,6 @@ class GmailOAuth:
                 return json.load(f)
         except (json.JSONDecodeError, IOError) as e:
             raise GmailAuthError(f"Invalid credentials file: {e}")
-
-    def _get_token_storage_path(self, account_email: str) -> Path:
-        project_dir = Path(__file__).parent
-        return project_dir / f"token_{account_email.replace('@', '_at_')}.json"
 
     def authenticate_user(self, scopes: Optional[list] = None) -> Dict[str, Any]:
         scopes = scopes or self.READ_ONLY_SCOPES
@@ -213,7 +218,8 @@ class GmailOAuth:
             import base64
             
             # Generate or load encryption key
-            key_path = token_path.parent / '.encryption_key'
+            key_path = Path.home() / '.email_clarity' / '.encryption_key'
+            key_path.parent.mkdir(parents=True, exist_ok=True)
             if key_path.exists():
                 with open(key_path, 'rb') as f:
                     key = f.read()

@@ -18,6 +18,17 @@ class EmailClarityApp:
     def __init__(self):
         self.db = GmailDatabase()
         self.db.initialize_database()
+    
+    def _is_automation_enabled(self) -> bool:
+        """Check if automation is enabled (P3 is experimental)"""
+        # Check feature flag first
+        import os
+        if os.getenv('ENABLE_P3_AUTOMATION', 'false').lower() != 'true':
+            return False
+        
+        # For now, P3 is disabled by default until P1/P2 are trusted
+        # In a real implementation, this could check a config file or database setting
+        return False
 
     def run(self, args: argparse.Namespace) -> int:
         try:
@@ -44,12 +55,80 @@ class EmailClarityApp:
             elif args.command == 'feedback':
                 return self._handle_feedback(args)
             elif args.command == 'automation':
+                # P2 Closeout Requirement: Freeze P3 automation until P1/P2 stable
+                if not self._is_automation_enabled():
+                    return print("""
+❌ P3 Automation Disabled
+
+P3 (Policy-Driven Automation) is frozen until P1 and P2 are stable.
+
+To enable P3 automation:
+export ENABLE_P3_AUTOMATION=true
+
+Current status:
+• P1 (Triage) - Needs stability verification
+• P2 (Action Queue) - Needs testing and validation
+• P3 (Automation) - Frozen for safety
+
+This is a safety measure to prevent automated actions on production data.
+                    """)
                 return self._handle_automation(args)
             elif args.command == 'automation-rules':
+                # P3 experimental protection
+                if not self._is_automation_enabled():
+                    return print("""
+❌ P3 Automation Rules Disabled
+
+P3 (Policy-Driven Automation) is frozen until P1 and P2 are stable.
+
+To enable P3 automation:
+export ENABLE_P3_AUTOMATION=true
+
+Current status:
+• P1 (Triage) - Needs stability verification
+• P2 (Action Queue) - Needs testing and validation
+• P3 (Automation) - Frozen for safety
+
+This is a safety measure to prevent automated rule management on production data.
+                    """)
                 return self._handle_automation_rules(args)
             elif args.command == 'schedule':
+                # P3 experimental protection
+                if not self._is_automation_enabled():
+                    return print("""
+❌ P3 Automation Schedule Disabled
+
+P3 (Policy-Driven Automation) is frozen until P1 and P2 are stable.
+
+To enable P3 automation:
+export ENABLE_P3_AUTOMATION=true
+
+Current status:
+• P1 (Triage) - Needs stability verification
+• P2 (Action Queue) - Needs testing and validation
+• P3 (Automation) - Frozen for safety
+
+This is a safety measure to prevent automated scheduling on production data.
+                    """)
                 return self._handle_automation_schedule(args)
             elif args.command == 'automation-status':
+                # P3 experimental protection
+                if not self._is_automation_enabled():
+                    return print("""
+❌ P3 Automation Status Disabled
+
+P3 (Policy-Driven Automation) is frozen until P1 and P2 are stable.
+
+To enable P3 automation:
+export ENABLE_P3_AUTOMATION=true
+
+Current status:
+• P1 (Triage) - Needs stability verification
+• P2 (Action Queue) - Needs testing and validation
+• P3 (Automation) - Frozen for safety
+
+This is a safety measure to prevent automated status checks on production data.
+                    """)
                 return self._handle_automation_status(args)
             else:
                 print("Unknown command. Use --help for available commands.")
@@ -143,24 +222,44 @@ class EmailClarityApp:
         return result.exit_code
 
     def _handle_automation(self, args: argparse.Namespace) -> int:
+        # Check if automation is enabled (P3 is experimental)
+        if not self._is_automation_enabled():
+            print("❌ Automation (P3) is experimental. Use 'automation-rules enable --help' to enable.")
+            return 1
+        
         command = AutomationCommand(self.db)
         result = command.execute(args)
         print(result.response_text)
         return result.exit_code
 
     def _handle_automation_rules(self, args: argparse.Namespace) -> int:
+        # Check if automation is enabled (P3 is experimental)
+        if not self._is_automation_enabled():
+            print("❌ Automation (P3) is experimental. Use 'automation-rules enable --help' to enable.")
+            return 1
+        
         command = AutomationRulesCommand(self.db)
         result = command.execute(args)
         print(result.response_text)
         return result.exit_code
 
     def _handle_automation_schedule(self, args: argparse.Namespace) -> int:
+        # Check if automation is enabled (P3 is experimental)
+        if not self._is_automation_enabled():
+            print("❌ Automation (P3) is experimental. Use 'automation-rules enable --help' to enable.")
+            return 1
+        
         command = AutomationScheduleCommand(self.db)
         result = command.execute(args)
         print(result.response_text)
         return result.exit_code
 
     def _handle_automation_status(self, args: argparse.Namespace) -> int:
+        # Check if automation is enabled (P3 is experimental)
+        if not self._is_automation_enabled():
+            print("❌ Automation (P3) is experimental. Use 'automation-rules enable --help' to enable.")
+            return 1
+        
         command = AutomationStatusCommand(self.db)
         result = command.execute(args)
         print(result.response_text)
@@ -213,8 +312,7 @@ def create_parser() -> argparse.ArgumentParser:
     approve_batch_parser = subparsers.add_parser("approve-batch", help="Approve multiple thread actions")
     approve_batch_parser.add_argument("--category", help="Approve all threads in category")
     approve_batch_parser.add_argument("--confidence", type=float, help="Approve threads above confidence threshold")
-    approve_batch_parser.add_argument("--limit", type=int, default=25, help="Maximum threads to approve")
-    approve_batch_parser.add_argument("--force", action="store_true", help="Force approve (bypasses caps)")
+    approve_batch_parser.add_argument("--limit", type=int, default=25, help="Maximum threads to approve (max 25)")
 
     execute_parser = subparsers.add_parser("execute", help="Execute approved actions")
     execute_parser.add_argument("--dry-run", action="store_true", help="Preview actions without executing")

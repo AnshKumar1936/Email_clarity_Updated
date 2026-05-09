@@ -15,7 +15,7 @@ class GmailDatabase:
             db_path = project_dir / "gmail.db"
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.current_schema_version = 2
+        self.current_schema_version = 3
     
     @contextmanager
     def get_connection(self):
@@ -47,6 +47,8 @@ class GmailDatabase:
             if current_version == 0:
                 self._create_schema_v1(conn)
                 self._set_schema_version(conn, 1, "Initial Gmail schema")
+                # Continue with migrations to reach current version
+                self._migrate_schema(conn, 1, self.current_schema_version)
             elif current_version < self.current_schema_version:
                 self._migrate_schema(conn, current_version, self.current_schema_version)
     
@@ -367,6 +369,9 @@ class GmailDatabase:
         if from_version < 2 and to_version >= 2:
             self._migrate_to_v2(conn)
         
+        if from_version < 3 and to_version >= 3:
+            self._migrate_to_v3(conn)
+        
         conn.execute(f"PRAGMA user_version = {to_version}")
     
     def _migrate_to_v2(self, conn: sqlite3.Connection) -> None:
@@ -503,7 +508,39 @@ class GmailDatabase:
             conn.execute(index_sql)
         
         print("✅ P3 schema migration completed")
-        pass
+    
+    def _migrate_to_v3(self, conn: sqlite3.Connection) -> None:
+        """Migrate to schema version 3 (add protected override audit table)"""
+        print("🛡️  Migrating database to enhanced audit schema...")
+        
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS protected_override_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                thread_id TEXT NOT NULL,
+                protection_type TEXT NOT NULL,
+                protection_reason TEXT NOT NULL,
+                override_action TEXT NOT NULL,
+                override_reason TEXT NOT NULL,
+                confirmation_method TEXT NOT NULL,  -- TYPED_CONFIRMATION, FLAG_CONFIRMATION
+                operation_id TEXT NOT NULL,
+                timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (thread_id) REFERENCES threads (thread_id)
+            )
+        """)
+        
+        # Add indexes for audit queries
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_protected_override_timestamp 
+            ON protected_override_audit (timestamp)
+        """)
+        
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_protected_override_thread_id 
+            ON protected_override_audit (thread_id)
+        """)
+        
+        self._set_schema_version(conn, 3, "Protected override audit table")
+        print("✅ Enhanced audit schema migration completed")
     
     def upsert_thread(self, thread_data: Dict[str, Any]) -> None:
         """Insert or update a thread"""
@@ -850,20 +887,14 @@ class GmailDatabase:
         """Get feedback statistics"""
         with self.get_connection() as conn:
             cursor = conn.execute("""
-                SELECT 
-                    COUNT(*) as total_feedback,
-                    user_decision,
-                    COUNT(*) as count
-                FROM feedback 
+                SELECT user_decision, COUNT(*) as count
+                FROM feedback
                 GROUP BY user_decision
             """)
-            
-            decision_breakdown = {}
-            for row in cursor.fetchall():
-                decision_breakdown[row[0]] = row[1]
-            
+            rows = cursor.fetchall()
+            decision_breakdown = {row['user_decision']: row['count'] for row in rows}
             return {
-                'total_feedback': sum(int(count) for count in decision_breakdown.values()),
+                'total_feedback': sum(decision_breakdown.values()),
                 'decision_breakdown': decision_breakdown
             }
     
@@ -884,17 +915,27 @@ class GmailDatabase:
             
             rule_id = cursor.lastrowid
             
-            self._record_rule_version_change(rule_id, rule_name, 0, 1, 'created',
-                                           'Rule created', None, json.dumps({
-                                               'rule_type': rule_type,
-                                               'rule_filter': rule_filter,
-                                               'action_type': action_type,
-                                               'action_parameters': action_parameters,
-                                               'confidence_threshold': confidence_threshold,
-                                               'risk_level': risk_level
-                                           }), 'system')
-            
+            # Record version change in same connection
+            self._record_rule_version_change(rule_id, rule_name, conn, rule_type, rule_filter, action_type, action_parameters, confidence_threshold, risk_level, description)
             return rule_id
+    
+    def _record_rule_version_change(self, rule_id: int, rule_name: str, conn, rule_type: str, rule_filter: Dict[str, Any], action_type: str, action_parameters: Dict[str, Any], confidence_threshold: float, risk_level: str, description: str) -> None:
+        """Record rule version change in same connection"""
+        conn.execute("""
+            INSERT INTO rule_version_history 
+            (rule_id, rule_name, version_from, version_to, change_type, 
+             change_summary, old_config, new_config, changed_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (rule_id, rule_name, 0, 1, 'created',
+                  'Rule created', None, json.dumps({
+                      'rule_type': rule_type,
+                      'rule_filter': rule_filter,
+                      'action_type': action_type,
+                      'action_parameters': action_parameters,
+                      'confidence_threshold': confidence_threshold,
+                      'risk_level': risk_level,
+                      'description': description
+                  }), 'system'))
     
     def get_automation_rules(self, enabled_only: bool = True) -> List[Dict[str, Any]]:
         """Get automation rules"""
@@ -923,6 +964,9 @@ class GmailDatabase:
         if not current_rule:
             raise ValueError(f"Rule {rule_id} not found")
         
+        old_version = current_rule['rule_version']
+        new_version = old_version + 1
+        
         # Build update query
         set_clauses = []
         params = []
@@ -938,33 +982,49 @@ class GmailDatabase:
         params.append(rule_id)
         
         with self.get_connection() as conn:
+            # Increment version and update rule
             conn.execute(f"""
                 UPDATE automation_rules 
-                SET {', '.join(set_clauses)}, updated_at = CURRENT_TIMESTAMP
+                SET {', '.join(set_clauses)}, rule_version = rule_version + 1, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             """, params)
             
             # Get updated rule
             updated_rule = self.get_automation_rule_by_id(rule_id)
             
-            # Record version change
-            self._record_rule_version_change(rule_id, current_rule['rule_name'],
-                                           current_rule['rule_version'],
-                                           updated_rule['rule_version'],
-                                           'updated', 'Rule updated',
-                                           json.dumps(current_rule),
-                                           json.dumps(updated_rule), 'system')
+            # Record version change in same connection
+            conn.execute("""
+                INSERT INTO rule_version_history 
+                (rule_id, rule_name, version_from, version_to, change_type, 
+                 change_summary, old_config, new_config, changed_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (rule_id, current_rule['rule_name'], old_version, new_version,
+                  'updated', 'Rule updated', json.dumps(current_rule),
+                  json.dumps(updated_rule), 'system'))
     
     def disable_automation_rule(self, rule_id: int) -> None:
         """Disable an automation rule"""
-        self.update_automation_rule(rule_id, {'enabled': False})
+        current_rule = self.get_automation_rule_by_id(rule_id)
+        if not current_rule:
+            raise ValueError(f"Rule {rule_id} not found")
         
-        # Record version change
-        rule = self.get_automation_rule_by_id(rule_id)
-        self._record_rule_version_change(rule_id, rule['rule_name'],
-                                       rule['rule_version'], rule['rule_version'],
-                                       'disabled', 'Rule disabled',
-                                       json.dumps(rule), json.dumps(rule), 'system')
+        with self.get_connection() as conn:
+            # Disable the rule
+            conn.execute("""
+                UPDATE automation_rules 
+                SET enabled = 0, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (rule_id,))
+            
+            # Record version change in same connection
+            conn.execute("""
+                INSERT INTO rule_version_history 
+                (rule_id, rule_name, version_from, version_to, change_type, 
+                 change_summary, old_config, new_config, changed_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (rule_id, current_rule['rule_name'], current_rule['rule_version'], 
+                  current_rule['rule_version'], 'disabled', 'Rule disabled',
+                  json.dumps(current_rule), json.dumps(current_rule), 'system'))
     
     def get_automation_rule_by_id(self, rule_id: int) -> Dict[str, Any]:
         """Get automation rule by ID"""
@@ -982,19 +1042,7 @@ class GmailDatabase:
                 rule['action_parameters'] = json.loads(rule['action_parameters'])
             return rule
     
-    def _record_rule_version_change(self, rule_id: int, rule_name: str, version_from: int,
-                                   version_to: int, change_type: str, change_summary: str,
-                                   old_config: str, new_config: str, changed_by: str) -> None:
-        """Record rule version change in history"""
-        with self.get_connection() as conn:
-            conn.execute("""
-                INSERT INTO rule_version_history 
-                (rule_id, rule_name, version_from, version_to, change_type, 
-                 change_summary, old_config, new_config, changed_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (rule_id, rule_name, version_from, version_to, change_type,
-                  change_summary, old_config, new_config, changed_by))
-    
+        
     def record_automation_execution(self, execution_data: Dict[str, Any]) -> None:
         """Record automation execution in log"""
         with self.get_connection() as conn:

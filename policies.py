@@ -104,6 +104,23 @@ class GmailPolicies:
         Returns:
             (is_protected, protection_type, reason, protection_level)
         """
+        # First check triage results for protected status
+        thread_id = thread_data.get('thread_id')
+        if thread_id:
+            with self.db.get_connection() as conn:
+                cursor = conn.execute("""
+                    SELECT protected_status, protected_reason 
+                    FROM triage_results 
+                    WHERE thread_id = ? 
+                    ORDER BY created_at DESC 
+                    LIMIT 1
+                """, (thread_id,))
+                triage_row = cursor.fetchone()
+                
+                if triage_row and triage_row['protected_status'] == 'protected':
+                    return True, 'triage_protection', triage_row['protected_reason'] or 'Protected by triage', 'strict'
+        
+        # Then check protected classes rules
         protected_classes = self.db.get_protected_classes()
         
         for rule in protected_classes:

@@ -1,23 +1,73 @@
-# Email Clarity - Gmail Manager with Intelligent Triage & Automation
+# Email Clarity - Standalone Gmail Manager
 
-A complete Gmail management system with intelligent triage, safe action execution, and policy-driven automation.
+**A standalone Gmail management system** with deterministic triage, safe action execution, and policy-driven automation.
+
+## 🎯 What This IS
+
+**Email Clarity is a completely standalone Gmail Manager** that provides:
+- **Direct Gmail API Integration** via OAuth 2.0 authentication
+- **Local SQLite Database** for email storage and audit trails  
+- **Command-Line Interface** for all operations
+- **Three-Phase Architecture**: P1 (Triage), P2 (Action Queue), P3 (Automation)
+- **Security-First Design** with protected email handling and comprehensive audit logging
+- **Self-Contained Operation** - No external dependencies beyond Gmail API
+
+## 🚫 What This IS NOT
+
+This repository is **NOT** integrated with any external Clarity systems:
+- ❌ **No Clarity T1-T4 Harness Integration** - This is a standalone system
+- ❌ **No bootdocs or config.json** - Uses command-line arguments and local files
+- ❌ **No clarity_chat.py or MemoryStore** - No chat interface or memory system
+- ❌ **No copilot or artifact system** - No AI integration or artifact management
+- ❌ **No T4 local search** - No external search engine integration
+- ❌ **No plugin architecture** - Monolithic design without extensions
+- ❌ **No enterprise connectors** - Gmail API only
+
+**This repository operates completely independently** and is designed as a standalone Gmail Manager with no external system dependencies.
+
+## 🔧 Integration Status
+
+**This is a purpose-built standalone Gmail Manager** with the following design decisions:
+
+### Self-Contained Architecture
+- ✅ **Independent Database**: Local SQLite with no external dependencies
+- ✅ **Direct Gmail API**: OAuth 2.0 integration without middleware
+- ✅ **Command-Line Only**: No web interface or external UI frameworks
+- ✅ **Local Configuration**: File-based settings, no external config services
+
+### No External System Integration
+- ❌ **No Clarity Platform**: Not connected to any Clarity T1-T4 systems
+- ❌ **No Shared Services**: No shared authentication, databases, or APIs
+- ❌ **No Plugin System**: Monolithic design without extension points
+- ❌ **No Enterprise Features**: No multi-tenant, SSO, or enterprise integrations
+
+### Integration Path (If Needed)
+To integrate with external systems, you would need to:
+1. **Database Layer**: Replace SQLite with your preferred database
+2. **Authentication**: Adapt OAuth flow to your identity system
+3. **API Layer**: Add REST/GraphQL endpoints for web integration
+4. **Configuration**: Implement your configuration management system
 
 ## 🎯 Overview
 
-Email Clarity provides safe, intelligent Gmail management with deterministic protection policies and comprehensive audit trails. It follows a three-phase approach:
+Email Clarity provides safe, deterministic Gmail management with rule-based protection policies and comprehensive audit trails. It follows a three-phase approach:
 
 - **📧 P1**: Gmail Triage Copilot - Read-only analysis and recommendations
 - **⚡ P2**: Gmail Action Queue - Safe execution of approved actions  
 - **🤖 P3**: Policy-Driven Inbox Automation - Narrow, low-risk automation
 
-## 🚀 System Status: **COMPLETE & PRODUCTION READY**
+## 🚀 System Status: **DEVELOPMENT PROTOTYPE**
 
-✅ **All phases fully implemented and tested**  
-✅ **Comprehensive safety guardrails and audit trails**  
-✅ **Complete CLI interface with all commands**  
-✅ **Database migration and backward compatibility**  
+⚠️ **P1**: Prototype stage - basic triage functionality  
+⚠️ **P2**: Experimental - execution fixes needed  
+⚠️ **P3**: Experimental - automation features disabled by default  
+⚠️ **Testing**: Comprehensive test suite needs validation  
+
+**Not production ready until all acceptance tests pass**  
 
 ## 📋 Quick Start
+
+**Prerequisites**: Python 3.8+
 
 1. **Install Dependencies**
 ```bash
@@ -43,12 +93,44 @@ python main.py execute --dry-run
 python main.py execute
 ```
 
-5. **Setup Automation (P3)**
+## 🤖 P3 Automation Status
+
+**P3 automation is currently frozen** until P1 and P2 are stable and trusted.
+
+### Current Status:
+- ❌ **P1 (Triage)**: Needs stability verification
+- ❌ **P2 (Action Queue)**: Needs testing and validation
+- ❌ **P3 (Automation)**: Frozen for safety
+
+### To Enable P3 (when ready):
 ```bash
-python main.py automation-rules create
-python main.py automation --dry-run --force
-python main.py automation-status
+export ENABLE_P3_AUTOMATION=true
+python main.py automation --help
 ```
+
+⚠️ **Do not run automation against real Gmail until P1/P2 are proven stable.**
+
+**P3 automation is currently frozen** until P1 and P2 are stable and trusted.
+
+### Current Status:
+- ❌ **P1 (Triage)**: Needs stability verification
+- ❌ **P2 (Action Queue)**: Needs testing and validation
+- ❌ **P3 (Automation)**: Frozen for safety
+
+### To Enable P3 (when ready):
+```bash
+export ENABLE_P3_AUTOMATION=true
+python main.py automation --help
+```
+
+⚠️ **Do not run automation against real Gmail until P1/P2 are proven stable.**
+
+## �� System Status: **DEVELOPMENT PROTOTYPE**
+
+⚠️ **P1**: Prototype stage - basic triage functionality  
+⚠️ **P2**: Experimental - execution fixes needed  
+⚠️ **P3**: Experimental - automation features disabled by default  
+⚠️ **Testing**: Comprehensive test suite needs validation
 
 
 ## Installation
@@ -88,13 +170,13 @@ pip install -r requirements.txt
 
 ## 📧 Phase 1: Gmail Triage Copilot
 
-**Status**: ✅ **COMPLETE**
+**Status**: ⚠️ **PROTOTYPE**
 
-Intelligent email analysis and recommendations with zero mailbox mutation.
+Basic email analysis and recommendations with zero mailbox mutation. Core functionality implemented but needs testing and refinement.
 
 ### Features
 - **Safe Fetch**: Read-only Gmail API access with rate limiting
-- **Thread Classification**: AI-powered categorization (newsletter, important, etc.)
+- **Thread Classification**: Deterministic categorization using keyword/pattern matching (newsletter, important, etc.)
 - **Protection Policies**: Deterministic rules for critical senders
 - **Review Interface**: Manual inspection and approval workflow
 - **Evidence Inspection**: Full thread data and classification details
@@ -102,9 +184,9 @@ Intelligent email analysis and recommendations with zero mailbox mutation.
 
 ## ⚡ Phase 2: Gmail Action Queue
 
-**Status**: ✅ **COMPLETE**
+**Status**: ⚠️ **EXPERIMENTAL**
 
-Safe execution of approved actions with comprehensive audit trails.
+Action execution framework implemented but requires fixes and validation before production use. Safety mechanisms in place but need testing.
 
 ### Features
 - **Action Approval**: Individual and batch approval workflows
@@ -117,9 +199,9 @@ Safe execution of approved actions with comprehensive audit trails.
 
 ## 🤖 Phase 3: Policy-Driven Inbox Automation
 
-**Status**: ✅ **COMPLETE**
+**Status**: ⚠️ **EXPERIMENTAL**
 
-Narrow, low-risk automation with strict guardrails and daily digests.
+Automation framework implemented but features are in development and require extensive testing. Guardrails in place but need validation.
 
 ### Features
 - **Rule Management**: Create, enable, disable automation rules
@@ -157,12 +239,21 @@ See `test_commands.txt` for comprehensive testing commands.
 
 ## 📊 System Requirements
 
-- **Python 3.8+**
+- **Python 3.8+** (required)
 - **Gmail Account** with API access
 - **OAuth 2.0 Credentials** from Google Cloud Console
 - **Local Storage**: ~50MB for database and logs
 
 ## 🔧 Development
+
+### Integration Status
+**This is a standalone Gmail Manager** with no external system integration.
+
+See [INTEGRATION.md](INTEGRATION.md) for detailed documentation on:
+- What this repository is and is not
+- Module boundaries and interfaces
+- Potential integration approaches
+- Required changes for external system integration
 
 ### Project Structure
 ```
@@ -189,22 +280,22 @@ Email Clarity/
 
 ## 🚀 Release Information
 
-### Version: 1.0.0 - Production Ready
+### Version: 0.1.0 - Development Prototype
 
-**✅ All Phases Complete**
-- P1: Gmail Triage Copilot - Fully functional
-- P2: Gmail Action Queue - Safe execution with audit trails
-- P3: Policy-Driven Automation - Narrow automation with guardrails
+**⚠️ Development Status**
+- P1: Gmail Triage Copilot - Prototype stage
+- P2: Gmail Action Queue - Experimental, needs fixes
+- P3: Policy-Driven Automation - Experimental, in development
 
-**🎯 Completion Criteria Met**
-- P1: Safe fetch, triage, review, and inspection with no mailbox mutation
-- P2: Safe execution, trustworthy previews, auditable overrides, no duplicate actions
-- P3: Defined execution environment, local HTML digests, immediate disable capability
+**🎯 Implementation Status**
+- P1: Basic triage functionality implemented
+- P2: Framework complete, execution needs validation
+- P3: Automation engine implemented, requires extensive testing
 
-**📊 Test Coverage**
-- 47 tests passing across all phases
-- Comprehensive safety and security testing
-- Database migration and integration testing
+**📊 Testing Status**
+- Comprehensive test suite available
+- Tests need validation and fixes
+- Safety mechanisms require thorough testing
 
 ## 📄 License
 
@@ -277,7 +368,7 @@ Email Clarity/
 ## Troubleshooting
 
 ### Authentication Issues
-1. **Credentials file not found**: Ensure `gmail_credentials.json` is in project directory
+1. **Credentials file not found**: Ensure `gmail_credentials.json` is in `~/.email_clarity/` directory
 2. **Invalid scopes**: Re-authenticate with correct scopes
 3. **Token expired**: Run `python main.py health` to check token status
 

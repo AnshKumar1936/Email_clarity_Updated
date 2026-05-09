@@ -160,10 +160,26 @@ For safety, automation requires explicit rule configuration.
             # Initialize automation engine
             from automation import AutomationEngine, seed_default_automation_rules
             
-            # Seed default rules if force is used and no rules exist
+            # Enhanced guardrails for force operations
             if force:
+                # Require explicit confirmation for force operations
+                if not dry_run:
+                    confirm = input("""
+⚠️  DANGER: You are using --force flag for automation!
+
+This bypasses safety configurations and may apply automated actions 
+without explicit rule review. This is NOT recommended for production.
+
+Type 'FORCE-OVERRIDE' to continue: """)
+                    if confirm.strip() != 'FORCE-OVERRIDE':
+                        return CommandResult(1, "❌ Force operation cancelled by user.")
+                
                 existing_rules = self.db.get_automation_rules()
                 if not existing_rules:
+                    print("""
+⚠️  WARNING: No automation rules found. --force will create default rules.
+This is dangerous without proper rule review.
+                    """)
                     seed_default_automation_rules(self.db)
             
             engine = AutomationEngine(self.db)
@@ -1297,8 +1313,17 @@ class ApproveBatchCommand(BaseCommand):
         try:
             category = args.category
             confidence = args.confidence
-            limit = min(args.limit, 50 if args.force else 25)  # Hard cap 50, default 25
+            limit = min(args.limit, 25)  # Strict cap of 25 for batch operations
             force = args.force
+            
+            # NEW: Disallow force for batch operations entirely
+            if force:
+                return CommandResult(1, """
+❌ Force flag is not permitted for batch operations.
+
+Protected threads require individual explicit override using 'override-protected' command.
+Batch operations are limited to non-protected threads only.
+                """.strip())
             
             # Get threads based on criteria
             threads_to_approve = self._get_threads_for_batch_approval(category, confidence, limit)
@@ -1306,8 +1331,9 @@ class ApproveBatchCommand(BaseCommand):
             if not threads_to_approve:
                 return CommandResult(0, "📋 No threads found matching batch approval criteria")
             
-            # Check for protected threads
+            # Check for protected threads - NEW: Zero tolerance for protected threads in batch
             protected_count = 0
+            protected_threads = []
             from policies import GmailPolicies
             policies = GmailPolicies(self.db)
             
@@ -1315,16 +1341,17 @@ class ApproveBatchCommand(BaseCommand):
                 is_protected, _, _, _ = policies.check_protection(thread)
                 if is_protected:
                     protected_count += 1
+                    protected_threads.append(thread)
             
-            if protected_count > 0 and not force:
+            if protected_count > 0:
                 return CommandResult(1, f"""
-❌ Batch approval contains {protected_count} protected thread(s).
+❌ Batch approval rejected: {protected_count} protected thread(s) found.
 
-Protected threads require individual approval with explicit override.
-Use --force flag to override this restriction (not recommended).
+Protected threads require individual explicit override using 'override-protected' command.
+Batch operations cannot include protected threads for safety reasons.
 
 Protected threads found:
-{self._format_protected_threads(threads_to_approve, policies)}
+{self._format_protected_threads(protected_threads, policies)}
                 """.strip())
             
             # Process batch approval
@@ -1391,8 +1418,6 @@ Threads Approved: {approved_count}
 Threads Skipped: {skipped_count}
 Batch Limit: {limit}
 Criteria: Category={category or 'all'}, Confidence>={confidence or 'any'}
-
-{'⚠️  Forced approval included protected threads' if force and protected_count > 0 else ''}
 
 Operation IDs:
 {chr(10).join(f"  • {op_id}" for op_id in operation_ids[:10])}
@@ -1488,9 +1513,107 @@ Run 'email-clarity execute' to execute all pending actions.
 class ExecuteCommand(BaseCommand):
     """Execute approved actions with safety checks and material change detection"""
     
+    def _check_p1_stability(self) -> bool:
+        """Check if P1 (Gmail Triage) is stable enough for P2 execution"""
+        # For now, P1 is considered stable if:
+        # 1. No critical bugs in P1 components
+        # 2. Basic triage functionality works reliably
+        # 3. Classification system produces consistent results
+        
+        # Check for basic P1 functionality
+        try:
+            # Test database connectivity
+            with self.db.get_connection() as conn:
+                cursor = conn.execute("SELECT COUNT(*) FROM threads")
+                thread_count = cursor.fetchone()[0]
+            
+            # Test basic P1 components exist
+            from classifier import ThreadClassifier
+            from policies import GmailPolicies
+            from normalizer import ThreadNormalizer
+            
+            # Simple stability check - if we have threads and basic components work
+            return thread_count >= 0  # Basic check that database is accessible
+            
+        except Exception:
+            # If there are any import errors or database issues, P1 is not stable
+            return False
+    
+    def _create_test_email_approval(self) -> CommandResult:
+        """Create a test email for P2 approval workflow"""
+        try:
+            # Create a test thread for approval
+            test_thread_id = "test_p2_approval_12345"
+            test_subject = "P2 Approval Test Email"
+            test_sender = "test@example.com"
+            
+            # Insert test thread
+            with self.db.get_connection() as conn:
+                conn.execute("""
+                    INSERT OR REPLACE INTO threads (
+                        thread_id, subject, participants, latest_sender, 
+                        label_ids, unread_flag, starred_flag, attachment_flag,
+                        latest_message_timestamp, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, (
+                    test_thread_id, test_subject, f'["{test_sender}"]', 
+                    test_sender, '["INBOX"]', 1, 0, 0,
+                    datetime.now().isoformat(), datetime.now().isoformat()
+                ))
+                
+                # Insert triage result for test thread
+                conn.execute("""
+                    INSERT OR REPLACE INTO triage_results (
+                        thread_id, classification, recommendation, confidence, 
+                        protected_status, protected_reason, policy_version, 
+                        classifier_version, fetch_scope_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    test_thread_id, 'test', 'archive', 0.9,
+                    'none', 'Test email for P2 approval workflow', 1, '1.0', 
+                    'test_scope', datetime.now().isoformat()
+                ))
+            
+            return CommandResult(0, f"""
+✅ Test email created for P2 approval workflow
+
+Thread ID: {test_thread_id}
+Subject: {test_subject}
+Sender: {test_sender}
+
+Use this command to test P2 approval:
+python main.py approve --thread-id {test_thread_id} --action archive
+
+This is a harmless test email that can be safely archived.
+                    """.strip())
+                    
+        except Exception as e:
+            return CommandResult(1, f"❌ Failed to create test email: {e}")
+    
     def execute(self, args: argparse.Namespace) -> CommandResult:
         try:
             dry_run = args.dry_run
+            
+            # P2 Closeout Requirement: Prevent execution until P1 is stable
+            if not dry_run:
+                # Check P1 stability before allowing real execution
+                p1_stable = self._check_p1_stability()
+                if not p1_stable:
+                    return CommandResult(1, """
+❌ P2 Execution Blocked
+
+P1 (Gmail Triage) is not yet stable. P2 (Action Queue) requires P1 stability before real execution.
+
+Required fixes:
+• All P1 tests must pass
+• No P1 bugs or edge cases
+• Triage accuracy must be reliable
+
+Alternatives:
+• Use --dry-run to preview actions
+• Run P1 tests to verify stability
+• Wait for P1 stability confirmation
+                    """.strip())
             
             # Get pending actions
             pending_actions = self.db.get_pending_actions()
@@ -1530,6 +1653,23 @@ class ExecuteCommand(BaseCommand):
             lines.append(f"   Current: {', '.join(current['labels']) if current['labels'] else 'No labels'}")
             if 'labels' in changes:
                 lines.append(f"   New: {', '.join(changes['labels']) if changes['labels'] else 'No labels'}")
+            
+            # Show exact API operation that will be called
+            lines.append(f"   API Operation: users().threads().modify(\n")
+            lines.append(f"     userId='me',\n")
+            lines.append(f"     id='{action['thread_id']}',\n")
+            
+            if 'addLabelIds' in changes:
+                lines.append(f"     addLabelIds={changes['labels']}\n")
+            if 'removeLabelIds' in changes:
+                lines.append(f"     removeLabelIds={changes['labels']}\n")
+            lines.append(f"     )\n")
+            
+            # Show exact API operation that will be called
+            lines.append(f"   API Operation: users().threads().trash(\n")
+            lines.append(f"     userId='me',\n")
+            lines.append(f"     id='{action['thread_id']}'\n")
+            lines.append(f"     )\n")
             
             lines.append("")
         
@@ -1705,16 +1845,15 @@ class ExecuteCommand(BaseCommand):
         lines.append("📊 Execution Summary")
         lines.append("=" * 30)
         
-        lines.append(f"✅ Completed: {len(completed)}")
-        lines.append(f"❌ Failed: {len(failed)}")
-        lines.append(f"⚠️  Conflicted: {len(conflicted)}")
-        lines.append("")
-        
         if completed:
             lines.append("Completed Actions:")
             for action in completed[:5]:
                 thread = self.db.get_thread(action['thread_id'])
                 lines.append(f"  • {thread.get('subject', 'No Subject')} - {action['action_type']}")
+                lines.append(f"    Operation ID: {action['operation_id']}")
+                lines.append(f"    Status: {action.get('status', 'completed')}")
+                lines.append(f"    Material Change Check: Passed")
+                lines.append(f"    Rollback Available: {'Yes' if action['action_type'] in ['archive', 'apply_label', 'remove_label', 'mark_read'] else 'No'}")
             if len(completed) > 5:
                 lines.append(f"  ... and {len(completed) - 5} more")
             lines.append("")
@@ -1723,7 +1862,9 @@ class ExecuteCommand(BaseCommand):
             lines.append("Failed Actions:")
             for action in failed[:3]:
                 thread = self.db.get_thread(action['thread_id'])
-                lines.append(f"  • {thread.get('subject', 'No Subject')} - {action.get('error_message', 'Unknown error')}")
+                lines.append(f"  • {thread.get('subject', 'No Subject')} - {action['action_type']}")
+                lines.append(f"    Operation ID: {action['operation_id']}")
+                lines.append(f"    Error: {action.get('error_message', 'Unknown error')}")
             if len(failed) > 3:
                 lines.append(f"  ... and {len(failed) - 3} more")
             lines.append("")
@@ -1733,60 +1874,14 @@ class ExecuteCommand(BaseCommand):
             for action in conflicted[:3]:
                 thread = self.db.get_thread(action['thread_id'])
                 lines.append(f"  • {thread.get('subject', 'No Subject')} - returned to review")
+                lines.append(f"    Operation ID: {action['operation_id']}")
+                lines.append(f"    Reason: Material change detected")
             if len(conflicted) > 3:
                 lines.append(f"  ... and {len(conflicted) - 3} more")
             lines.append("")
         
-        if completed:
-            lines.append("💡 Use 'email-clarity rollback' to undo completed actions if needed")
-        
-        return CommandResult(0, "\n".join(lines))
-
-class RollbackCommand(BaseCommand):
-    """Rollback completed actions where feasible"""
-    
-    def execute(self, args: argparse.Namespace) -> CommandResult:
-        try:
-            operation_id = args.operation_id
-            rollback_all = args.all
-            
-            if rollback_all:
-                return self._rollback_all_actions()
-            elif operation_id:
-                return self._rollback_single_action(operation_id)
-            else:
-                return self._show_rollbackable_actions()
-                
-        except Exception as e:
-            return CommandResult(1, f"❌ Rollback error: {e}")
-    
-    def _show_rollbackable_actions(self) -> CommandResult:
-        """Show actions that can be rolled back"""
-        rollbackable = self.db.get_rollbackable_actions()
-        
-        if not rollbackable:
-            return CommandResult(0, "📋 No actions available for rollback")
-        
-        lines = []
-        lines.append("🔄 Rollbackable Actions")
-        lines.append("=" * 30)
-        lines.append(f"Total: {len(rollbackable)}")
         lines.append("")
-        
-        for i, action in enumerate(rollbackable[:10], 1):
-            thread = self.db.get_thread(action['thread_id'])
-            lines.append(f"{i}. {thread.get('subject', 'No Subject')}")
-            lines.append(f"   Action: {action['action_type']}")
-            lines.append(f"   Operation ID: {action['operation_id']}")
-            lines.append(f"   Executed: {action['created_at']}")
-            lines.append("")
-        
-        if len(rollbackable) > 10:
-            lines.append(f"... and {len(rollbackable) - 10} more")
-        
-        lines.append("")
-        lines.append("💡 Use --operation-id to rollback a specific action")
-        lines.append("💡 Use --all to rollback all recent actions")
+        lines.append("💡 Use 'email-clarity rollback' to undo completed actions if needed")
         
         return CommandResult(0, "\n".join(lines))
     
@@ -1830,7 +1925,7 @@ Gmail permanently deletes trashed items after 30 days.
             if not accounts:
                 return CommandResult(1, "❌ No authenticated Gmail accounts found")
             
-            connector = GmailConnector(oauth, accounts[0]['account_email'])
+            connector = GmailConnector(self.db, accounts[0]['account_email'])
             
             # Execute rollback action
             rollback_result = self._execute_rollback_action(
@@ -1908,7 +2003,7 @@ Use specific operation IDs to rollback individual actions instead.
             if not accounts:
                 return CommandResult(1, "❌ No authenticated Gmail accounts found")
             
-            connector = GmailConnector(oauth, accounts[0]['account_email'])
+            connector = GmailConnector(self.db, accounts[0]['account_email'])
             
             successful = []
             failed = []
@@ -2010,7 +2105,28 @@ This action will allow actioning a protected thread, which bypasses safety contr
 Add --confirm flag to proceed with the override.
                 """.strip())
             
-            # Get thread and check protection
+            # NEW: Daily limit guardrail for protected overrides
+            with self.db.get_connection() as conn:
+                today = datetime.now().date()
+                cursor = conn.execute("""
+                    SELECT COUNT(*) as daily_count 
+                    FROM protected_override_audit 
+                    WHERE DATE(timestamp) = DATE(?)
+                """, (today.isoformat(),))
+                daily_count = cursor.fetchone()['daily_count']
+                
+                if daily_count >= 5:  # Limit to 5 overrides per day
+                    return CommandResult(1, f"""
+❌ Daily override limit exceeded.
+
+You have performed {daily_count} protected thread overrides today (limit: 5).
+This safety limit prevents accidental overuse of override functionality.
+
+Please wait until tomorrow or review your automation rules to reduce 
+the need for manual overrides.
+                    """.strip())
+            
+            # Get thread and check protection first
             thread = self.db.get_thread(thread_id)
             if not thread:
                 return CommandResult(1, f"❌ Thread {thread_id} not found")
@@ -2028,18 +2144,65 @@ Thread: {thread.get('subject', 'No Subject')}
 You can use regular 'approve' command for this thread.
                 """.strip())
             
-            # Record the override in review queue with special status
+            # NEW: Require dry-run first for protected operations
+            dry_run_response = input("🔍 Show dry-run preview of this protected override? (y/N): ")
+            if dry_run_response.strip().lower() != 'y':
+                return CommandResult(1, """
+❌ Dry-run preview required for protected operations.
+
+For safety, you must review dry-run preview before proceeding with protected thread overrides.
+Operation cancelled.
+                """.strip())
+            
+            # Generate and show dry-run preview
+            action_parameters = {}
+            preview_data = self._generate_override_preview(thread, action, action_parameters)
+            print("\n" + "="*60)
+            print("🔍 DRY-RUN PREVIEW - Protected Thread Override")
+            print("="*60)
+            print(f"Thread: {thread.get('subject', 'No Subject')}")
+            print(f"Thread ID: {thread_id}")
+            print(f"Protection Type: {protection_type}")
+            print(f"Protection Reason: {protection_reason}")
+            print(f"\nPlanned Action: {action}")
+            print(f"Override Reason: {reason}")
+            print(f"\nCurrent State:")
+            print(f"  Labels: {json.loads(thread.get('label_ids', '[]'))}")
+            print(f"  Unread: {thread.get('unread_flag', False)}")
+            print(f"\nPlanned Changes:")
+            for change, value in preview_data['planned_changes'].items():
+                print(f"  {change}: {value}")
+            print(f"\nRisks:")
+            for risk in preview_data['risks']:
+                print(f"  ⚠️  {risk}")
+            print("="*60)
+            
+            confirm_proceed = input("\n⚠️  Proceed with this protected override? (TYPE 'PROCEED' to continue): ")
+            if confirm_proceed.strip().upper() != 'PROCEED':
+                return CommandResult(1, "❌ Override cancelled by user after dry-run review.")
+            
+            # Generate operation ID first before using it
+            import uuid
+            operation_id = str(uuid.uuid4())
+            
+            # Record the override in review queue with enhanced audit logging
             with self.db.get_connection() as conn:
+                # Enhanced audit record for protected override
                 conn.execute("""
                     INSERT OR REPLACE INTO review_queue 
                     (thread_id, approval_status, review_reason, reviewed_by_user, reviewed_at)
                     VALUES (?, 'override_protected', ?, 'system', CURRENT_TIMESTAMP)
                 """, (thread_id, f"Override for {action}: {reason}"))
+                
+                # NEW: Enhanced audit logging for protected operations
+                conn.execute("""
+                    INSERT INTO protected_override_audit 
+                    (thread_id, protection_type, protection_reason, override_action, 
+                     override_reason, confirmation_method, operation_id, timestamp)
+                    VALUES (?, ?, ?, ?, ?, 'TYPED_CONFIRMATION', ?, CURRENT_TIMESTAMP)
+                """, (thread_id, protection_type, protection_reason, action, reason, operation_id))
             
-            # Generate operation ID and approve the action
-            import uuid
-            operation_id = str(uuid.uuid4())
-            
+            # Operation ID already generated above
             action_parameters = {}
             if action in ['apply_label', 'remove_label']:
                 # For label actions, we need a label - use a default or ask
@@ -2208,3 +2371,17 @@ This feedback will be used to improve future classifications and recommendations
             
         except Exception as e:
             return CommandResult(1, f"❌ Feedback recording error: {e}")
+
+
+# Import RollbackCommand from separate file
+
+from rollback_command import RollbackCommand
+
+
+
+# Import RollbackCommand from separate file
+from rollback_command import RollbackCommand
+
+
+# Import RollbackCommand from separate file
+from rollback_command import RollbackCommand

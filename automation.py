@@ -147,9 +147,9 @@ class AutomationException:
 class AutomationEngine:
     """Main automation engine for P3 policy-driven inbox cleanup"""
     
-    # Low-risk categories that can be safely automated
+    # Low-risk categories that can be safely automated (must match classifier outputs)
     LOW_RISK_CATEGORIES = [
-        'newsletter', 'notification', 'social', 'promotion', 'marketing'
+        'newsletter', 'notification'
     ]
     
     # High-risk categories that should never be automated
@@ -705,22 +705,13 @@ DEFAULT_AUTOMATION_RULES = [
         'description': 'Mark notifications as read with confidence >= 0.8'
     },
     {
-        'rule_name': 'Social Media Archive',
+        'rule_name': 'Spam-like Archive',
         'rule_type': 'category',
-        'rule_filter': {'categories': ['social']},
-        'action_type': 'archive',
-        'confidence_threshold': 0.8,
-        'risk_level': 'low',
-        'description': 'Archive social media emails with confidence >= 0.8'
-    },
-    {
-        'rule_name': 'Promotional Archive',
-        'rule_type': 'category',
-        'rule_filter': {'categories': ['promotion', 'marketing']},
+        'rule_filter': {'categories': ['spam_like']},
         'action_type': 'archive',
         'confidence_threshold': 0.75,
         'risk_level': 'low',
-        'description': 'Archive promotional emails with confidence >= 0.75'
+        'description': 'Archive spam-like emails with confidence >= 0.75'
     }
 ]
 
